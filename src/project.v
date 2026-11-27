@@ -128,9 +128,24 @@ module control_inyectores #(
     localparam integer W_SINCKP =
         (T_SIN_CKP > 1) ? $clog2(T_SIN_CKP + 1) : 1;
 
-    localparam [W_INY-1:0]    T_INY_AJUSTADO = T_INYECCION;
-    localparam [W_CEBADO-1:0] LIM_CEBADO     = T_CEBADO - 1;
-    localparam [W_SINCKP-1:0] LIM_SINCKP     = T_SIN_CKP - 1;
+   
+    // Constantes intermedias de 32 bits
+    localparam integer LIM_CEBADO_INT =
+        T_CEBADO - 1;
+
+    localparam integer LIM_SINCKP_INT =
+        T_SIN_CKP - 1;
+
+    // Constantes ajustadas al ancho de los contadores
+    localparam [W_INY-1:0] T_INY_AJUSTADO =
+        T_INYECCION[W_INY-1:0];
+
+    localparam [W_CEBADO-1:0] LIM_CEBADO =
+        LIM_CEBADO_INT[W_CEBADO-1:0];
+
+    localparam [W_SINCKP-1:0] LIM_SINCKP =
+        LIM_SINCKP_INT[W_SINCKP-1:0];
+
 
     // Sincronizacion y deteccion de flanco ascendente de CKP.
     reg ckp_meta;
