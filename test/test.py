@@ -1,218 +1,294 @@
-# SPDX-License-Identifier: Apache-2.0
-"""Pruebas de pines del ECM + FIFO 4x4 para Tiny Tapeout GF180MCU.
+// SPDX-License-Identifier: Apache-2.0
+`default_nettype none
 
-Traduccion del testbench Verilog suministrado por el autor a Cocotb.
-Este archivo usa EXCLUSIVAMENTE pines externos, de modo que puede ejecutarse
-sobre el RTL y sobre la netlist Gate Level (GATES=yes).
+// ============================================================================
+// ECM + FIFO 4x4 - Tiny Tapeout GF180MCU
+// Autor del proyecto ECM: Julio Cesar Barajas Cortes
+// Reloj: 50 MHz
+// ============================================================================
+// ENTRADAS DEDICADAS (8 de 8)
+// ui_in[0]   = CKP del ECM
+// ui_in[1]   = Star (habilitacion del ECM)
+// ui_in[5:2] = Dato de entrada de la FIFO [3:0]
+// ui_in[6]   = WRITE de la FIFO
+// ui_in[7]   = READ de la FIFO
+//
+// SALIDAS DEDICADAS (8 de 8)
+// uo_out[0]  = Inyector 1
+// uo_out[1]  = Inyector 2
+// uo_out[2]  = Inyector 3
+// uo_out[3]  = Inyector 4
+// uo_out[4]  = Bomba
+// uo_out[5]  = FIFO full
+// uo_out[6]  = FIFO empty
+// uo_out[7]  = FIFO read_valid
+//
+// PINES BIDIRECCIONALES (7 utilizados como salida, 1 libre)
+// uio_out[3:0] = FIFO data_out[3:0]
+// uio_out[6:4] = FIFO used[2:0] (cantidad de posiciones ocupadas)
+// uio[7]       = libre, en alta impedancia
+// uio_oe        = 8'b0111_1111
+//
+// rst_n: reset global activo en bajo.
+// ena: senal de infraestructura, no usada para cambiar el comportamiento.
+// ============================================================================
 
-Las duraciones reales de 2 y 3 s de la bomba se prueban opcionalmente con
-RUN_REAL_TIMERS=1 (costoso: cientos de millones de ciclos). Las pruebas
-aceleradas por escritura de registros internos se conservan en
-active_hdl/tb_ecm_fifo.v, porque no aplican a Gate Level.
-"""
+module tt_um_ecm_fifo (
+    input  wire [7:0] ui_in,
+    output wire [7:0] uo_out,
+    input  wire [7:0] uio_in,
+    output wire [7:0] uio_out,
+    output wire [7:0] uio_oe,
+    input  wire       ena,
+    input  wire       clk,
+    input  wire       rst_n
+);
+    // ECM
+    wire iny1;
+    wire iny2;
+    wire iny3;
+    wire iny4;
+    wire bomba;
+    wire star_habilitado;
 
-import os
-import cocotb
-from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge, RisingEdge, Timer
-from cocotb.utils import get_sim_time
+    // FIFO
+    wire [3:0] fifo_data_out;
+    wire [2:0] fifo_used;
+    wire fifo_full;
+    wire fifo_empty;
+    wire fifo_read_valid;
 
-CLK_NS = 20
-PULSE_INJECTION_NS = 3_000_000
+    assign star_habilitado = ui_in[1] & rst_n;
 
+    control_inyectores #(
+        .CLK_HZ(50000000)
+    ) u_ecm (
+        .clk       (clk),
+        .ckp       (ui_in[0]),
+        .Star      (star_habilitado),
+        .inyector1 (iny1),
+        .inyector2 (iny2),
+        .inyector3 (iny3),
+        .inyector4 (iny4),
+        .bomba     (bomba)
+    );
 
-def outputs(dut):
-    return int(dut.uo_out.value)
+    fifo_4x4 u_fifo (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .data_in    (ui_in[5:2]),
+        .write_en   (ui_in[6]),
+        .read_en    (ui_in[7]),
+        .data_out   (fifo_data_out),
+        .full       (fifo_full),
+        .empty      (fifo_empty),
+        .read_valid (fifo_read_valid),
+        .used       (fifo_used)
+    );
 
+    // Todas las salidas del ECM y los tres indicadores de la FIFO.
+    assign uo_out = {
+        fifo_read_valid, fifo_empty, fifo_full,
+        bomba, iny4, iny3, iny2, iny1
+    };
 
-def io_outputs(dut):
-    return int(dut.uio_out.value)
+    // Datos leidos y cantidad de elementos de la FIFO.
+    assign uio_out = {1'b0, fifo_used, fifo_data_out};
+    assign uio_oe  = 8'b0111_1111;
 
+    // Evita advertencias por senales intencionalmente sin utilizar.
+    wire _unused = &{ena, uio_in, 1'b0};
+endmodule
 
-def count(dut):
-    return (io_outputs(dut) >> 4) & 0x7
+// ============================================================================
+// ECM - Control secuencial de cuatro inyectores y bomba
+// Se conserva la logica funcional original proporcionada.
+// ============================================================================
+module control_inyectores #(
+    parameter integer CLK_HZ = 50000000
+)(
+    input  wire clk,
+    input  wire ckp,
+    input  wire Star,
+    output wire inyector1,
+    output wire inyector2,
+    output wire inyector3,
+    output wire inyector4,
+    output wire bomba
+);
+    // Tiempos del codigo ECM original.
+    localparam integer T_INYECCION = (CLK_HZ / 1000) * 3;
+    localparam integer T_CEBADO    = 2 * CLK_HZ;
+    localparam integer T_SIN_CKP   = 3 * CLK_HZ;
 
+    localparam integer W_INY =
+        (T_INYECCION > 1) ? $clog2(T_INYECCION + 1) : 1;
+    localparam integer W_CEBADO =
+        (T_CEBADO > 1) ? $clog2(T_CEBADO + 1) : 1;
+    localparam integer W_SINCKP =
+        (T_SIN_CKP > 1) ? $clog2(T_SIN_CKP + 1) : 1;
 
-def injectors(dut):
-    return outputs(dut) & 0x0F
+    localparam [W_INY-1:0]    T_INY_AJUSTADO = T_INYECCION;
+    localparam [W_CEBADO-1:0] LIM_CEBADO     = T_CEBADO - 1;
+    localparam [W_SINCKP-1:0] LIM_SINCKP     = T_SIN_CKP - 1;
 
+    // Sincronizacion y deteccion de flanco ascendente de CKP.
+    reg ckp_meta;
+    reg ckp_sync;
+    reg ckp_anterior;
+    wire pulso_ckp = ckp_sync && !ckp_anterior;
 
-def pump(dut):
-    return (outputs(dut) >> 4) & 1
+    // Un inyector por turno cada 30 flancos ascendentes de CKP.
+    reg [4:0] contador_ckp;
+    reg [1:0] turno;
+    reg [W_INY-1:0] tiempo_iny1;
+    reg [W_INY-1:0] tiempo_iny2;
+    reg [W_INY-1:0] tiempo_iny3;
+    reg [W_INY-1:0] tiempo_iny4;
 
+    // Vigilancia de CKP y cebado inicial de bomba.
+    reg [W_SINCKP-1:0] contador_sin_ckp;
+    reg ckp_vigente;
+    reg [W_CEBADO-1:0] contador_cebado;
+    reg iniciado;
+    reg cebado;
 
-async def cycle(dut, n=1):
-    for _ in range(n):
-        await RisingEdge(dut.clk)
-    # No leer las salidas en la misma region de simulacion que el flanco.
-    await Timer(2, unit="ns")
+    assign inyector1 = Star && (tiempo_iny1 != 0);
+    assign inyector2 = Star && (tiempo_iny2 != 0);
+    assign inyector3 = Star && (tiempo_iny3 != 0);
+    assign inyector4 = Star && (tiempo_iny4 != 0);
+    assign bomba     = Star && (!iniciado || cebado || ckp_vigente);
 
+    always @(posedge clk or negedge Star) begin
+        if (!Star) begin
+            ckp_meta         <= 1'b0;
+            ckp_sync         <= 1'b0;
+            ckp_anterior     <= 1'b0;
+            contador_ckp     <= 5'd0;
+            turno            <= 2'd0;
+            tiempo_iny1      <= 0;
+            tiempo_iny2      <= 0;
+            tiempo_iny3      <= 0;
+            tiempo_iny4      <= 0;
+            contador_sin_ckp <= 0;
+            ckp_vigente      <= 1'b0;
+            contador_cebado  <= 0;
+            iniciado         <= 1'b0;
+            cebado           <= 1'b0;
+        end else begin
+            ckp_meta     <= ckp;
+            ckp_sync     <= ckp_meta;
+            ckp_anterior <= ckp_sync;
 
-async def write_fifo(dut, data):
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02 | ((data & 0xF) << 2) | 0x40
-    await cycle(dut)
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02
+            if (tiempo_iny1 != 0)
+                tiempo_iny1 <= tiempo_iny1 - 1'b1;
+            if (tiempo_iny2 != 0)
+                tiempo_iny2 <= tiempo_iny2 - 1'b1;
+            if (tiempo_iny3 != 0)
+                tiempo_iny3 <= tiempo_iny3 - 1'b1;
+            if (tiempo_iny4 != 0)
+                tiempo_iny4 <= tiempo_iny4 - 1'b1;
 
+            if (pulso_ckp) begin
+                if (contador_ckp == 5'd29) begin
+                    contador_ckp <= 5'd0;
+                    case (turno)
+                        2'd0: tiempo_iny1 <= T_INY_AJUSTADO;
+                        2'd1: tiempo_iny2 <= T_INY_AJUSTADO;
+                        2'd2: tiempo_iny3 <= T_INY_AJUSTADO;
+                        2'd3: tiempo_iny4 <= T_INY_AJUSTADO;
+                    endcase
+                    turno <= turno + 1'b1;
+                end else begin
+                    contador_ckp <= contador_ckp + 1'b1;
+                end
+            end
 
-async def read_fifo(dut, expected):
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x82
-    await cycle(dut)
-    assert (io_outputs(dut) & 0xF) == expected, (
-        f"FIFO: esperado 0x{expected:X}; leido 0x{io_outputs(dut) & 0xF:X}"
-    )
-    assert (outputs(dut) & 0x80) != 0, "READ_VALID debe activarse"
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02
+            if (pulso_ckp) begin
+                contador_sin_ckp <= 0;
+                ckp_vigente      <= 1'b1;
+            end else if (ckp_vigente) begin
+                if (contador_sin_ckp >= LIM_SINCKP) begin
+                    contador_sin_ckp <= 0;
+                    ckp_vigente      <= 1'b0;
+                end else begin
+                    contador_sin_ckp <= contador_sin_ckp + 1'b1;
+                end
+            end
 
+            if (!iniciado) begin
+                iniciado        <= 1'b1;
+                cebado          <= 1'b1;
+                contador_cebado <= 0;
+            end else if (cebado) begin
+                if (contador_cebado >= LIM_CEBADO) begin
+                    cebado <= 1'b0;
+                end else begin
+                    contador_cebado <= contador_cebado + 1'b1;
+                end
+            end
+        end
+    end
+endmodule
 
-async def ckp_pulse(dut):
-    # Entrada CKP sincronizada por 2 flip-flops; 5 ciclos por nivel.
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x03
-    await cycle(dut, 5)
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02
-    await cycle(dut, 5)
+// ============================================================================
+// FIFO de 4 posiciones x 4 bits
+// Mantiene prioridad/condiciones de lectura y escritura del codigo original.
+// ============================================================================
+module fifo_4x4 (
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire [3:0] data_in,
+    input  wire       write_en,
+    input  wire       read_en,
+    output wire [3:0] data_out,
+    output wire       full,
+    output wire       empty,
+    output wire       read_valid,
+    output wire [2:0] used
+);
+    reg [3:0] mem [0:3];
+    reg [1:0] wr_ptr;
+    reg [1:0] rd_ptr;
+    reg [2:0] used_reg;
+    reg [3:0] data_out_reg;
+    reg       read_valid_reg;
 
+    wire do_write = write_en && !full;
+    wire do_read  = read_en && !empty;
 
-async def at_time_ns(target_ns):
-    """Avanza hasta tiempo absoluto en ns, sin pasos Python por cada ciclo."""
-    now_ns = int(get_sim_time(unit="ns"))
-    wait = target_ns - now_ns
-    assert wait > 0, f"Tiempo objetivo {target_ns} ya paso (ahora {now_ns})"
-    await Timer(wait, unit="ns")
+    assign full       = (used_reg == 3'd4);
+    assign empty      = (used_reg == 3'd0);
+    assign used       = used_reg;
+    assign data_out   = data_out_reg;
+    assign read_valid = read_valid_reg;
 
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            wr_ptr         <= 2'd0;
+            rd_ptr         <= 2'd0;
+            used_reg       <= 3'd0;
+            data_out_reg   <= 4'd0;
+            read_valid_reg <= 1'b0;
+        end else begin
+            read_valid_reg <= do_read;
 
-@cocotb.test()
-async def test_ecm_fifo(dut):
-    dut._log.info("=== ECM + FIFO 4x4 / TT GF180 / 50 MHz ===")
-    dut.ena.value = 1
-    dut.rst_n.value = 0
-    dut.ui_in.value = 0
-    dut.uio_in.value = 0
-    dut.clk.value = 0
-    # Reloj GPI ejecutado en C para acelerar el intervalo de 3 ms.
-    cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns", impl="gpi").start())
+            if (do_write) begin
+                mem[wr_ptr] <= data_in;
+                wr_ptr      <= wr_ptr + 2'd1;
+            end
+            if (do_read) begin
+                data_out_reg <= mem[rd_ptr];
+                rd_ptr       <= rd_ptr + 2'd1;
+            end
+            case ({do_write, do_read})
+                2'b10: used_reg <= used_reg + 3'd1;
+                2'b01: used_reg <= used_reg - 3'd1;
+                default: used_reg <= used_reg;
+            endcase
+        end
+    end
+endmodule
 
-    await cycle(dut, 5)
-    assert int(dut.uio_oe.value) == 0x7F, "uio[6:0] deben ser salidas"
-    assert (outputs(dut) & 0x40) != 0, "EMPTY=1 despues de reset"
-    assert count(dut) == 0, "USED=0 despues de reset"
-    assert (outputs(dut) & 0x1F) == 0, "ECM apagado durante reset"
-
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 1
-    dut.ui_in.value = 0x02  # Star=1
-    await cycle(dut)
-    assert pump(dut) == 1, "Bomba no entra a cebado inicial"
-    assert injectors(dut) == 0, "Inyectores activos sin CKP"
-    dut._log.info("[OK] Reset global y cebado inicial")
-
-    # FIFO: cuatro escrituras, FULL y escritura rechazada.
-    for data in (0xA, 0xB, 0xC, 0xD):
-        await write_fifo(dut, data)
-    assert (outputs(dut) & 0x20) != 0, "FULL=1 tras 4 escrituras"
-    assert count(dut) == 4, "USED=4 tras 4 escrituras"
-    await write_fifo(dut, 0xE)
-    assert count(dut) == 4, "Se acepto escritura con FIFO llena"
-
-    # FIFO: lecturas en orden, EMPTY, lectura en vacio.
-    for data in (0xA, 0xB, 0xC, 0xD):
-        await read_fifo(dut, data)
-    assert (outputs(dut) & 0x40) != 0, "EMPTY=1 tras 4 lecturas"
-    assert count(dut) == 0, "USED=0 tras 4 lecturas"
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x82
-    await cycle(dut)
-    assert (outputs(dut) & 0x80) == 0, "READ_VALID=0 leyendo vacio"
-    assert (io_outputs(dut) & 0xF) == 0xD, "DATA_OUT no conserva dato"
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02
-
-    # FIFO: lectura + escritura simultaneas con ocupacion intermedia.
-    await write_fifo(dut, 0x5)
-    await write_fifo(dut, 0x6)
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02 | (0x7 << 2) | 0xC0
-    await cycle(dut)
-    assert (io_outputs(dut) & 0xF) == 0x5, "Lectura simultanea incorrecta"
-    assert count(dut) == 2, "USED cambia con lectura/escritura simultaneas"
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02
-    await read_fifo(dut, 0x6)
-    await read_fifo(dut, 0x7)
-    assert (outputs(dut) & 0x40) != 0, "FIFO debe quedar vacia"
-    dut._log.info("[OK] FIFO: full/empty/used/orden/read_valid/simultaneidad")
-
-    # ECM: 120 flancos (un inyector nuevo cada 30).
-    # Guardar el instante de confirmacion (al final del pulso CKP, ~100 ns
-    # despues del inicio del pulso de inyeccion).
-    marks_ns = []
-    for n in range(1, 121):
-        await ckp_pulse(dut)
-        if n % 30 == 0:
-            idx = n // 30 - 1
-            assert injectors(dut) & (1 << idx), (
-                f"El inyector {idx + 1} no se activo en CKP #{n}"
-            )
-            marks_ns.append(int(get_sim_time(unit="ns")))
-            dut._log.info("[OK] Inyector %d activo despues de %d CKP", idx + 1, n)
-    assert injectors(dut) == 0xF, "Los cuatro inyectores deben estar activos"
-    assert pump(dut) == 1, "Bomba apagada aun con CKP vigente"
-
-    # Inyeccion: cada pulso nominal dura EXACTAMENTE 150000 ciclos = 3 ms.
-    # Para ser util en Gate Level, verificar unos 200 ns antes/despues
-    # del instante teorico de bajada (tolera retardos de propagacion).
-    for i, stamp in enumerate(marks_ns):
-        await at_time_ns(stamp + PULSE_INJECTION_NS - 200)
-        assert injectors(dut) & (1 << i), (
-            f"Inyector {i + 1} termino antes de 3 ms"
-        )
-        await at_time_ns(stamp + PULSE_INJECTION_NS + 200)
-        assert not (injectors(dut) & (1 << i)), (
-            f"Inyector {i + 1} no termino despues de 3 ms"
-        )
-        dut._log.info("[OK] Inyector %d: duracion cercana a 3 ms", i + 1)
-    assert injectors(dut) == 0, "Los cuatro inyectores deben terminar"
-
-    # Bomba: salida sigue activa por CKP vigente, aunque los inyectores
-    # hayan terminado. El cebado de 2 s aun continua a este tiempo.
-    assert pump(dut) == 1, "Bomba se apago prematuramente"
-
-    # Opcion de tiempos reales. No se fuerza ningun registro interno.
-    # Son ~160 millones de ciclos adicionales: usar solo si es necesario.
-    if os.environ.get("RUN_REAL_TIMERS") == "1":
-        await Timer(2_100_000_000, unit="ns")
-        assert pump(dut) == 1, "Bomba debe seguir activa por CKP vigente"
-        await Timer(1_100_000_000, unit="ns")
-        assert pump(dut) == 0, "Bomba debe apagarse tras >3 s sin CKP"
-        dut._log.info("[OK] Bomba: temporizadores reales 2 s / 3 s")
-
-    # Star=0 reinicia ECM y NO reinicia FIFO.
-    await write_fifo(dut, 0xC)
-    assert count(dut) == 1
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x00
-    await Timer(2, unit="ns")
-    assert (outputs(dut) & 0x1F) == 0, "Star bajo no apago ECM"
-    assert count(dut) == 1, "Star bajo borro FIFO"
-    await FallingEdge(dut.clk)
-    dut.ui_in.value = 0x02
-    await cycle(dut)
-    assert pump(dut) == 1, "Star alto no reinicio cebado"
-    await read_fifo(dut, 0xC)
-
-    # Reset global limpia ambos bloques.
-    await write_fifo(dut, 0xE)
-    await FallingEdge(dut.clk)
-    dut.rst_n.value = 0
-    await cycle(dut)
-    assert (outputs(dut) & 0x1F) == 0, "Reset global no apago ECM"
-    assert (outputs(dut) & 0x40) != 0, "Reset global no activo EMPTY"
-    assert count(dut) == 0, "Reset global no limpio USED"
-    assert (io_outputs(dut) & 0x0F) == 0, "Reset global no limpio DATA_OUT"
-    dut._log.info("RESULTADO: TODAS LAS PRUEBAS EXTERNAS PASARON")
+`default_nettype wire
 
