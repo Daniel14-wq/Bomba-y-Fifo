@@ -1,11 +1,12 @@
 # Tiny Tapeout project information
-project:
-  title:        ""      # Project title
-  author:       ""      # Your name
-  discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  ""      # One line description of what your project does
-  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     0       # Clock frequency in Hz (or 0 if not applicable)
+project: 
+title:        "ECM y FIFO 4x4"
+author:       "Julio Cesar Barajas Cortes"
+discord:      ""
+description:  "Sequential 4-cylinder fuel injector controller with fuel pump and 4x4 FIFO memory"
+language:     "Verilog"
+clock_hz:     50000000
+
 
   # How many tiles your design occupies? A single tile is about 340x160 uM.
   tiles: "1x1"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 3x4 or 4x4
