@@ -24,35 +24,35 @@ clock_hz:     50000000
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
 
-# Inputs
-ui[0]: "ECM_CKP"
-ui[1]: "ECM_STAR"
-ui[2]: "FIFO_DATA_IN_0"
-ui[3]: "FIFO_DATA_IN_1"
-ui[4]: "FIFO_DATA_IN_2"
-ui[5]: "FIFO_DATA_IN_3"
-ui[6]: "FIFO_WRITE"
-ui[7]: "FIFO_READ"
+ # Inputs
+  ui[0]: "ECM_CKP"
+  ui[1]: "ECM_STAR"
+  ui[2]: "FIFO_DATA_IN_0"
+  ui[3]: "FIFO_DATA_IN_1"
+  ui[4]: "FIFO_DATA_IN_2"
+  ui[5]: "FIFO_DATA_IN_3"
+  ui[6]: "FIFO_WRITE"
+  ui[7]: "FIFO_READ"
 
-# Outputs
-uo[0]: "ECM_INYECTOR_1"
-uo[1]: "ECM_INYECTOR_2"
-uo[2]: "ECM_INYECTOR_3"
-uo[3]: "ECM_INYECTOR_4"
-uo[4]: "ECM_BOMBA"
-uo[5]: "FIFO_FULL"
-uo[6]: "FIFO_EMPTY"
-uo[7]: "FIFO_READ_VALID"
+  # Outputs
+  uo[0]: "ECM_INYECTOR_1"
+  uo[1]: "ECM_INYECTOR_2"
+  uo[2]: "ECM_INYECTOR_3"
+  uo[3]: "ECM_INYECTOR_4"
+  uo[4]: "ECM_BOMBA"
+  uo[5]: "FIFO_FULL"
+  uo[6]: "FIFO_EMPTY"
+  uo[7]: "FIFO_READ_VALID"
 
-# Bidirectional pins
-uio[0]: "FIFO_DATA_OUT_0"
-uio[1]: "FIFO_DATA_OUT_1"
-uio[2]: "FIFO_DATA_OUT_2"
-uio[3]: "FIFO_DATA_OUT_3"
-uio[4]: "FIFO_USED_0"
-uio[5]: "FIFO_USED_1"
-uio[6]: "FIFO_USED_2"
-uio[7]: ""
+  # Bidirectional pins (0..6 are outputs; 7 is high impedance)
+  uio[0]: "FIFO_DATA_OUT_0"
+  uio[1]: "FIFO_DATA_OUT_1"
+  uio[2]: "FIFO_DATA_OUT_2"
+  uio[3]: "FIFO_DATA_OUT_3"
+  uio[4]: "FIFO_USED_0"
+  uio[5]: "FIFO_USED_1"
+  uio[6]: "FIFO_USED_2"
+  uio[7]: ""
 
 
 # Do not change!
